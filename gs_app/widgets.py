@@ -539,6 +539,7 @@ class ArasPanel(QFrame):
 class MetricCard(QFrame):
     def __init__(self, title: str, initial_value: str = "--", parent=None) -> None:
         super().__init__(parent)
+        self.setMinimumHeight(48)
         self.setStyleSheet(
             "QFrame{background:#102433; border:1px solid #28465c; border-radius:8px;}"
         )

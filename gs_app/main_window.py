@@ -60,8 +60,12 @@ class MainWindow(QMainWindow):
         self._last_alarm_beep = 0.0
         self._manual_separation_sent = False
         self._emergency_parachute_sent = False
+        self._live_follow_enabled = True
+        self._internal_range_update = False
+        self._graph_window_seconds = 45.0
+        self._sample_index = 0
 
-        self._x_data: deque[int] = deque(maxlen=MAX_GRAPH_POINTS)
+        self._x_data: deque[float] = deque(maxlen=MAX_GRAPH_POINTS)
         self._series: dict[str, deque[float]] = {
             "pressure": deque(maxlen=MAX_GRAPH_POINTS),
             "altitude": deque(maxlen=MAX_GRAPH_POINTS),
@@ -97,13 +101,13 @@ class MainWindow(QMainWindow):
         splitter = QSplitter(Qt.Orientation.Vertical)
         splitter.addWidget(self._build_top_panel())
         splitter.addWidget(self._build_bottom_panel())
-        splitter.setSizes([700, 240])
-        splitter.setStretchFactor(0, 4)
-        splitter.setStretchFactor(1, 2)
+        splitter.setSizes([780, 220])
+        splitter.setStretchFactor(0, 5)
+        splitter.setStretchFactor(1, 1)
         splitter.setChildrenCollapsible(False)
         root_layout.addWidget(splitter)
 
-        content.setMinimumSize(1120, 920)
+        content.setMinimumSize(1120, 1000)
 
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
@@ -140,6 +144,14 @@ class MainWindow(QMainWindow):
         self.connect_btn = QPushButton(START_TELEMETRY_TEXT)
         self.connect_btn.clicked.connect(self.toggle_serial_connection)
 
+        self.live_follow_check = QCheckBox("Grafik Takip")
+        self.live_follow_check.setChecked(True)
+        self.live_follow_check.toggled.connect(self.on_live_follow_toggled)
+        self.reset_follow_btn = QPushButton("Takibi Sıfırla")
+        self.reset_follow_btn.clicked.connect(self.reset_graph_view)
+        self.follow_status_label = QLabel("Takip: AÇIK")
+        self.follow_status_label.setStyleSheet("color:#8fd3ff; font-weight:600;")
+
         self.command_edit = QLineEdit("2R0G1B")
         self.command_edit.setMaximumWidth(100)
         self.send_command_btn = QPushButton("RHRHRH Gönder")
@@ -168,6 +180,9 @@ class MainWindow(QMainWindow):
         row1.addWidget(self.team_no_edit)
         row1.addWidget(refresh_btn)
         row1.addWidget(self.connect_btn)
+        row1.addWidget(self.live_follow_check)
+        row1.addWidget(self.reset_follow_btn)
+        row1.addWidget(self.follow_status_label)
         row1.addStretch(1)
 
         row2.addWidget(QLabel("Bonus"))
@@ -198,29 +213,38 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(8)
 
+        left_container = QWidget()
+        left_vbox = QVBoxLayout(left_container)
+        left_vbox.setSpacing(4)
+        left_vbox.setContentsMargins(0, 0, 0, 0)
+
         graph_group = QGroupBox("Gerçek Zamanlı Telemetri Grafikleri (Üst Bölüm)")
         graph_layout = QGridLayout(graph_group)
-        graph_layout.setSpacing(4)
+        graph_layout.setHorizontalSpacing(4)
+        graph_layout.setVerticalSpacing(8)
 
         self.graph_curves: dict[str, pg.PlotDataItem] = {}
+        self.graph_widgets: dict[str, pg.PlotWidget] = {}
 
-        self._add_graph(graph_layout, 0, 0, "pressure", "Basınç (Pa)", (88, 166, 232))
-        self._add_graph(graph_layout, 0, 1, "altitude", "Yükseklik (m)", (87, 204, 153))
+        self._add_graph(graph_layout, 0, 0, "pressure", "BASINÇ", "hPa", (88, 166, 232))
+        self._add_graph(graph_layout, 0, 1, "altitude", "YÜKSEKLİK", "m", (87, 204, 153))
         self._add_graph(
             graph_layout,
             0,
             2,
             "descent_speed",
-            "İniş Hızı (m/s)",
+            "İNİŞ HIZI",
+            "m/s",
             (244, 162, 97),
         )
-        self._add_graph(graph_layout, 1, 0, "temperature", "Sıcaklık (C)", (232, 104, 146))
+        self._add_graph(graph_layout, 1, 0, "temperature", "SICAKLIK", "degC", (232, 104, 146))
         self._add_graph(
             graph_layout,
             1,
             1,
             "battery",
-            "Pil Gerilimi (V)",
+            "PİL GERİLİMİ",
+            "V",
             (187, 136, 249),
         )
         self._add_graph(
@@ -228,34 +252,62 @@ class MainWindow(QMainWindow):
             1,
             2,
             "gps_altitude",
-            "GPS Altitude (m)",
+            "GPS ALTITUDE",
+            "m",
             (107, 205, 215),
         )
-        self._add_graph(graph_layout, 2, 0, "pitch", "Pitch (deg)", (90, 197, 205))
-        self._add_graph(graph_layout, 2, 1, "roll", "Roll (deg)", (246, 126, 125))
-        self._add_graph(graph_layout, 2, 2, "yaw", "Yaw (deg)", (255, 198, 109))
+        self._add_graph(graph_layout, 2, 0, "pitch", "PITCH", "deg", (90, 197, 205))
+        self._add_graph(graph_layout, 2, 1, "roll", "ROLL", "deg", (246, 126, 125))
+        self._add_graph(graph_layout, 2, 2, "yaw", "YAW", "deg", (255, 198, 109))
 
         map_group = QGroupBox("GPS Harita")
         map_layout = QVBoxLayout(map_group)
         self.map_widget = GpsMapWidget()
-        self.map_widget.setMinimumHeight(150)
+        self.map_widget.setMinimumHeight(180)
         map_layout.addWidget(self.map_widget)
-        graph_layout.addWidget(map_group, 3, 0, 1, 3)
-        graph_layout.setRowStretch(3, 1)
 
-        side_group = QGroupBox("Yönelim, ARAS ve Video")
-        side_layout = QVBoxLayout(side_group)
+        left_vbox.addWidget(graph_group, 3)
+        left_vbox.addWidget(map_group, 1)
+
+        side_container = QWidget()
+        side_layout = QVBoxLayout(side_container)
         side_layout.setSpacing(6)
+        side_layout.setContentsMargins(4, 4, 4, 4)
 
-        metrics_grid = QGridLayout()
         self.packet_card = MetricCard("Paket No")
         self.status_card = MetricCard("Uydu Statüsü")
         self.time_card = MetricCard("Gönderme Saati")
         self.rhrhrh_card = MetricCard("RHRHRH")
-        metrics_grid.addWidget(self.packet_card, 0, 0)
-        metrics_grid.addWidget(self.status_card, 0, 1)
-        metrics_grid.addWidget(self.time_card, 1, 0)
-        metrics_grid.addWidget(self.rhrhrh_card, 1, 1)
+
+        telemetry_group = QGroupBox("Anlık Telemetri")
+        telemetry_layout = QGridLayout(telemetry_group)
+        telemetry_layout.setHorizontalSpacing(6)
+        telemetry_layout.setVerticalSpacing(6)
+        self.pressure_card = MetricCard("Basınç")
+        self.altitude_card = MetricCard("Yükseklik")
+        self.descent_speed_card = MetricCard("İniş Hızı")
+        self.temperature_card = MetricCard("Sıcaklık")
+        self.battery_card = MetricCard("Pil Gerilimi")
+        self.gps_lat_card = MetricCard("GPS Latitude")
+        self.gps_lon_card = MetricCard("GPS Longitude")
+        self.gps_alt_card = MetricCard("GPS Altitude")
+
+        telemetry_cards = [
+            self.packet_card,
+            self.status_card,
+            self.time_card,
+            self.rhrhrh_card,
+            self.pressure_card,
+            self.altitude_card,
+            self.descent_speed_card,
+            self.temperature_card,
+            self.battery_card,
+            self.gps_lat_card,
+            self.gps_lon_card,
+            self.gps_alt_card,
+        ]
+        for index, card in enumerate(telemetry_cards):
+            telemetry_layout.addWidget(card, index // 2, index % 2)
 
         attitude_group = QGroupBox("Yönelim")
         attitude_layout = QVBoxLayout(attitude_group)
@@ -265,37 +317,41 @@ class MainWindow(QMainWindow):
 
         aras_group = QGroupBox("ARAS")
         aras_layout = QVBoxLayout(aras_group)
+        aras_group.setMinimumHeight(160)
         self.aras_panel = ArasPanel()
         self.aras_panel.setFrameShape(QFrame.NoFrame)
         aras_layout.addWidget(self.aras_panel)
 
         video_group = QGroupBox("Canlı Video")
         video_layout = QVBoxLayout(video_group)
+        video_group.setMinimumHeight(180)
         self.video_label = QLabel("Video başlatılmadı")
-        
-        # 1. ADIM: Minimum boyutları biraz daha esnetiyoruz.
-        # Eğer çok büyük olursa layout esnemeye yer bulamaz.
-        self.video_label.setMinimumSize(240, 120) # Daha esnek bir boyut
+        self.video_label.setMinimumSize(240, 140)
         self.video_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.video_label.setStyleSheet("background-color:#0a1219; border:1px solid #2f4759;")
         self.video_status_label = QLabel("Kayıt: -")
         video_layout.addWidget(self.video_label)
         video_layout.addWidget(self.video_status_label)
 
-        side_layout.addLayout(metrics_grid)
-        
-        # 2. ADIM: Stretch katsayılarını koruyabilirsin, layout artık bunlara uyacaktır.
+        side_layout.addWidget(telemetry_group, 2)
         side_layout.addWidget(attitude_group, 3)
         side_layout.addWidget(aras_group, 2)
         side_layout.addWidget(video_group, 2)
 
-        layout.addWidget(graph_group, 3)
-        layout.addWidget(side_group, 2)
-        
-        # 3. ADIM (EN ÖNEMLİSİ): Aşağıdaki iki satırı SİLMELİSİN.
-        # layout.setAlignment(graph_group, Qt.AlignmentFlag.AlignTop)
-        # layout.setAlignment(side_group, Qt.AlignmentFlag.AlignTop)
+        side_scroll = QScrollArea()
+        side_scroll.setWidgetResizable(True)
+        side_scroll.setWidget(side_container)
+        side_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        side_scroll.setMinimumWidth(320)
 
+        side_group = QWidget()
+        side_group_layout = QVBoxLayout(side_group)
+        side_group_layout.setContentsMargins(0, 0, 0, 0)
+        side_group_layout.setSpacing(0)
+        side_group_layout.addWidget(side_scroll)
+
+        layout.addWidget(left_container, 3)
+        layout.addWidget(side_group, 2)
         return wrapper
 
     def _build_bottom_panel(self) -> QWidget:
@@ -336,19 +392,44 @@ class MainWindow(QMainWindow):
         col: int,
         key: str,
         title: str,
+        y_unit: str,
         color: tuple[int, int, int],
     ) -> None:
         plot = pg.PlotWidget()
         plot.setBackground("#0c161f")
         plot.showGrid(x=True, y=True, alpha=0.2)
-        plot.setMinimumSize(210, 150)
-        plot.setMaximumHeight(200)
-        plot.setTitle(title, color="#9dc0d9", size="8pt")
+        plot.setMinimumSize(210, 165)
+        plot.setMaximumHeight(260)
+        plot.setTitle(title, color="#9dc0d9", size="9pt")
+        plot.setLabel("left", y_unit)
+        plot.setLabel("bottom", "zaman(s)")
+        plot.showAxis("bottom", True)
+        
+        # Sol eksen (y) — mevcut
         plot.getAxis("left").setTextPen("#7fa6c2")
-        plot.getAxis("bottom").setTextPen("#5f7f97")
+        plot.getAxis("left").setPen(pg.mkPen(color="#2e4f63", width=1))
+        plot.getAxis("left").setStyle(tickTextOffset=1, autoExpandTextSpace=True)
 
+        # Alt eksen (x) — EKLENDİ
+        plot.getAxis("bottom").setTextPen("#7fa6c2")        # "#5f7f97" → daha parlak
+        plot.getAxis("bottom").setPen(pg.mkPen(color="#2e4f63", width=1))
+        plot.getAxis("bottom").setStyle(
+            tickLength=-5,
+            tickTextOffset=1,
+            showValues=True,
+            autoExpandTextSpace=True,
+        )
+        plot.getAxis("bottom").setHeight(58)
+
+        plot_item = plot.getPlotItem()
+        if plot_item is None:
+            return
+        view_box = plot_item.getViewBox()
+        view_box.sigRangeChanged.connect(lambda _, __, graph_key=key: self.on_graph_range_changed(graph_key))
+        
         curve = plot.plot([], [], pen=pg.mkPen(color=color, width=2))
         self.graph_curves[key] = curve
+        self.graph_widgets[key] = plot
 
         layout.addWidget(plot, row, col)
 
@@ -373,6 +454,10 @@ class MainWindow(QMainWindow):
 
         self._manual_separation_sent = False
         self._emergency_parachute_sent = False
+        self._sample_index = 0
+        self._x_data.clear()
+        for series in self._series.values():
+            series.clear()
 
         if not simulation_mode and not port_name:
             QMessageBox.warning(self, "Telemetri", "Port seçmeden bağlantı başlatılamaz")
@@ -466,6 +551,59 @@ class MainWindow(QMainWindow):
         if sent:
             self._emergency_parachute_sent = True
 
+    def on_live_follow_toggled(self, enabled: bool) -> None:
+        self._live_follow_enabled = enabled
+        self.follow_status_label.setText("Takip: AÇIK" if enabled else "Takip: KAPALI")
+        if enabled:
+            self.reset_graph_view()
+
+    def reset_graph_view(self) -> None:
+        self._live_follow_enabled = True
+        self.live_follow_check.setChecked(True)
+        self._apply_live_follow_ranges()
+
+    def on_graph_range_changed(self, key: str) -> None:
+        if self._internal_range_update or not self._live_follow_enabled or not self._x_data:
+            return
+
+        plot = self.graph_widgets.get(key)
+        if plot is None:
+            return
+
+        x_range = plot.getViewBox().viewRange()[0]
+        latest_x = self._x_data[-1]
+        if x_range[1] < latest_x - 0.5:
+            self._live_follow_enabled = False
+            self.live_follow_check.setChecked(False)
+            self.follow_status_label.setText("Takip: KAPALI")
+
+    def _apply_live_follow_ranges(self) -> None:
+        if not self._x_data or not self._live_follow_enabled:
+            return
+
+        latest_x = self._x_data[-1]
+        x_min = max(0.0, latest_x - self._graph_window_seconds)
+        x_max = latest_x + 1.0
+
+        self._internal_range_update = True
+        try:
+            for key, plot in self.graph_widgets.items():
+                y_values = list(self._series[key])
+                if not y_values:
+                    continue
+
+                visible_y = y_values[-min(len(y_values), int(self._graph_window_seconds) + 2):]
+                y_min = min(visible_y)
+                y_max = max(visible_y)
+                if abs(y_max - y_min) < 1e-6:
+                    y_min -= 0.5
+                    y_max += 0.5
+                margin = (y_max - y_min) * 0.12
+                plot.setXRange(x_min, x_max)
+                plot.setYRange(y_min - margin, y_max + margin)
+        finally:
+            self._internal_range_update = False
+
     def on_line_received(self, raw_line: str) -> None:
         self._append_raw_line(raw_line)
 
@@ -486,6 +624,14 @@ class MainWindow(QMainWindow):
         self.status_card.set_value(status_to_label(packet.status))
         self.time_card.set_value(packet.send_time)
         self.rhrhrh_card.set_value(packet.rhrhrh)
+        self.pressure_card.set_value(f"{packet.pressure:.2f} Pa")
+        self.altitude_card.set_value(f"{packet.altitude:.2f} m")
+        self.descent_speed_card.set_value(f"{packet.descent_speed:.2f} m/s")
+        self.temperature_card.set_value(f"{packet.temperature:.2f} C")
+        self.battery_card.set_value(f"{packet.battery_voltage:.2f} V")
+        self.gps_lat_card.set_value(f"{packet.gps_latitude:.6f}")
+        self.gps_lon_card.set_value(f"{packet.gps_longitude:.6f}")
+        self.gps_alt_card.set_value(f"{packet.gps_altitude:.2f} m")
 
         self.aras_panel.update_code(packet.error_code)
         self.attitude_widget.set_attitude(packet.pitch, packet.roll, packet.yaw)
@@ -497,7 +643,8 @@ class MainWindow(QMainWindow):
                 QApplication.beep()
                 self._last_alarm_beep = now
 
-        self._x_data.append(packet.packet_no)
+        self._sample_index += 1
+        self._x_data.append(float(self._sample_index))
         self._series["pressure"].append(packet.pressure)
         self._series["altitude"].append(packet.altitude)
         self._series["descent_speed"].append(packet.descent_speed)
@@ -511,6 +658,8 @@ class MainWindow(QMainWindow):
         x = list(self._x_data)
         for key, curve in self.graph_curves.items():
             curve.setData(x, list(self._series[key]))
+
+        self._apply_live_follow_ranges()
 
     def _build_effective_error_code(self, packet) -> str:
         # Bit ordering from left-to-right in the 4-char string:
