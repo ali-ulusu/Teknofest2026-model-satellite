@@ -23,6 +23,7 @@ class SerialWorker(QThread):
         port_name: str,
         baud_rate: int,
         simulation_mode: bool,
+        competition_mode: bool,
         team_no: str,
         parent=None,
     ) -> None:
@@ -30,7 +31,9 @@ class SerialWorker(QThread):
         self.port_name = port_name
         self.baud_rate = baud_rate
         self.simulation_mode = simulation_mode
+        self.competition_mode = competition_mode
         self.team_no = team_no
+        self.simulation_period_s = 1.0 if self.competition_mode else 0.25
         self._running = True
         self._command_queue: queue.Queue[str] = queue.Queue()
         self._serial = None
@@ -91,12 +94,13 @@ class SerialWorker(QThread):
             self.command_sent.emit(cmd)
 
     def _run_simulation(self) -> None:
-        self.connection_state.emit(True, "Simülasyon modu aktif")
+        hz = 1.0 / self.simulation_period_s
+        self.connection_state.emit(True, f"Simülasyon modu aktif ({hz:.1f} Hz)")
         packet_no = 1
         t = 0.0
 
         while self._running:
-            t += 0.25
+            t += self.simulation_period_s
             altitude = max(0.0, 450.0 - (t * 1.7) + (10.0 * math.sin(t / 4.0)))
             descent_speed = 8.8 + (1.5 * math.sin(t / 2.7))
             pressure = 101325.0 - (altitude * 11.8) + random.uniform(-15.0, 15.0)
@@ -149,7 +153,7 @@ class SerialWorker(QThread):
             self._flush_outgoing_commands()
             self.line_received.emit(simulated_line)
             packet_no += 1
-            time.sleep(0.25)
+            time.sleep(self.simulation_period_s)
 
         self.connection_state.emit(False, "Simülasyon durduruldu")
 

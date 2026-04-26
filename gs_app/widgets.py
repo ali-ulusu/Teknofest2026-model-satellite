@@ -76,8 +76,8 @@ class AttitudeWidget(QWidget):
 
         # Cylindrical model (continuous 3D surface)
         seg_count = 48
-        cyl_len = min(canvas.width() * 0.58, canvas.height() * 0.82)
-        cyl_rad = min(canvas.height() * 0.24, canvas.width() * 0.20)
+        cyl_len = min(canvas.width()*1.74 , canvas.height() *2.46)
+        cyl_rad = min(canvas.height()*0.48 , canvas.width()*0.40)
         proj_scale = min(canvas.width(), canvas.height()) * 0.78
         camera_dist = 560.0
 
@@ -166,7 +166,8 @@ class AttitudeWidget(QWidget):
         painter.setPen(QPen(QColor("#466279"), 1, Qt.PenStyle.DashLine))
         painter.drawLine(origin_2d, world_anchor)
 
-        axis_len = min(canvas.width() * 0.24, 108.0)
+        #axis_len = min(canvas.width() * 0.24, 108.0)
+        axis_len = (cyl_len / 2.0) + 50.0
         roll_end, _ = self._project_point(
             self._rotate_point((axis_len, 0.0, 0.0), rot),
             model_center,
@@ -274,10 +275,11 @@ class AttitudeWidget(QWidget):
         if length < 1e-6:
             label_anchor = QPointF(start.x() + 16, start.y() - 12)
         else:
-            nx, ny = -dy / length, dx / length
+            #nx, ny = -dy / length, dx / length
+            ux, uy = dx / length, dy/length
             label_anchor = QPointF(
-                start.x() + dx * 0.72 + nx * 10,
-                start.y() + dy * 0.72 + ny * 10,
+                end.x() + (ux * 25),
+                end.y() + (uy * 25),
             )
 
         AttitudeWidget._draw_tag(painter, label_anchor, label, fg=color)
@@ -365,7 +367,7 @@ class AttitudeWidget(QWidget):
         depth = camera_dist - pz
         if depth < 1.0:
             depth = 1.0
-        k = scale / depth
+        k = scale / camera_dist#depth
         sx = screen_center.x() + px * k
         sy = screen_center.y() - py * k
         return QPointF(sx, sy), pz
@@ -402,7 +404,8 @@ class GpsMapWidget(QWidget):
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self._points: deque[tuple[float, float, float]] = deque(maxlen=500)
-        self.setMinimumSize(420, 300)
+        self.setMinimumSize(320, 160)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
 
     def update_position(self, lat: float, lon: float, alt: float) -> None:
         self._points.append((lat, lon, alt))

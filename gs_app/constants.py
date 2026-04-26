@@ -64,6 +64,13 @@ APP_STYLESHEET = """
 QMainWindow {
     background-color: #0f1720;
 }
+QScrollArea {
+    border: none;
+    background-color: #0f1720;
+}
+QScrollArea > QWidget > QWidget {
+    background-color: #0f1720;
+}
 QWidget {
     color: #dce8ef;
     font-family: "Segoe UI", "Tahoma", sans-serif;
@@ -107,5 +114,14 @@ QLineEdit, QComboBox, QPlainTextEdit {
 }
 QLabel[role='metric'] {
     color: #8eb2c9;
+}
+QSplitter::handle {
+    background-color: #0f1720;
+}
+QSplitter::handle:horizontal {
+    height: 6px;
+}
+QSplitter::handle:vertical {
+    width: 6px;
 }
 """
