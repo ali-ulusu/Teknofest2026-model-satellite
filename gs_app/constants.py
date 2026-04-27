@@ -73,7 +73,7 @@ QScrollArea > QWidget > QWidget {
 }
 QWidget {
     color: #dce8ef;
-    font-family: "Segoe UI", "Tahoma", sans-serif;
+    font-family: "Helvetica Neue", "Helvetica", "Arial", sans-serif;
     font-size: 11px;
 }
 QGroupBox {

@@ -45,6 +45,7 @@ START_TELEMETRY_TEXT = "Telemetri Başlat"
 STOP_TELEMETRY_TEXT = "Telemetri Durdur"
 MANUAL_SEPARATION_COMMAND = "AYRIL"
 EMERGENCY_PARACHUTE_COMMAND = "PARASUT"
+TIME_AXIS_LABEL = "zaman(s)"
 
 
 class MainWindow(QMainWindow):
@@ -72,10 +73,6 @@ class MainWindow(QMainWindow):
             "descent_speed": deque(maxlen=MAX_GRAPH_POINTS),
             "temperature": deque(maxlen=MAX_GRAPH_POINTS),
             "battery": deque(maxlen=MAX_GRAPH_POINTS),
-            "gps_altitude": deque(maxlen=MAX_GRAPH_POINTS),
-            "pitch": deque(maxlen=MAX_GRAPH_POINTS),
-            "roll": deque(maxlen=MAX_GRAPH_POINTS),
-            "yaw": deque(maxlen=MAX_GRAPH_POINTS),
         }
 
         self._build_ui()
@@ -220,45 +217,30 @@ class MainWindow(QMainWindow):
 
         graph_group = QGroupBox("Gerçek Zamanlı Telemetri Grafikleri (Üst Bölüm)")
         graph_layout = QGridLayout(graph_group)
-        graph_layout.setHorizontalSpacing(4)
-        graph_layout.setVerticalSpacing(8)
+        graph_layout.setHorizontalSpacing(8)
+        graph_layout.setVerticalSpacing(10)
+        for column in range(6):
+            graph_layout.setColumnStretch(column, 1)
+        graph_layout.setRowStretch(0, 1)
+        graph_layout.setRowStretch(1, 1)
 
         self.graph_curves: dict[str, pg.PlotDataItem] = {}
         self.graph_widgets: dict[str, pg.PlotWidget] = {}
 
-        self._add_graph(graph_layout, 0, 0, "pressure", "BASINÇ", "hPa", (88, 166, 232))
-        self._add_graph(graph_layout, 0, 1, "altitude", "YÜKSEKLİK", "m", (87, 204, 153))
-        self._add_graph(
-            graph_layout,
-            0,
-            2,
-            "descent_speed",
-            "İNİŞ HIZI",
-            "m/s",
-            (244, 162, 97),
-        )
-        self._add_graph(graph_layout, 1, 0, "temperature", "SICAKLIK", "degC", (232, 104, 146))
+        self._add_graph(graph_layout, 0, 0, "pressure", "BASINÇ", "hPa", (88, 166, 232), col_span=2)
+        self._add_graph(graph_layout, 0, 2, "altitude", "YÜKSEKLİK", "m", (87, 204, 153), col_span=2)
+        self._add_graph(graph_layout, 0, 4, "descent_speed", "İNİŞ HIZI", "m/s", (244, 162, 97), col_span=2)
+        self._add_graph(graph_layout, 1, 0, "temperature", "SICAKLIK", "°C", (232, 104, 146), col_span=3)
         self._add_graph(
             graph_layout,
             1,
-            1,
+            3,
             "battery",
             "PİL GERİLİMİ",
             "V",
             (187, 136, 249),
+            col_span=3,
         )
-        self._add_graph(
-            graph_layout,
-            1,
-            2,
-            "gps_altitude",
-            "GPS ALTITUDE",
-            "m",
-            (107, 205, 215),
-        )
-        self._add_graph(graph_layout, 2, 0, "pitch", "PITCH", "deg", (90, 197, 205))
-        self._add_graph(graph_layout, 2, 1, "roll", "ROLL", "deg", (246, 126, 125))
-        self._add_graph(graph_layout, 2, 2, "yaw", "YAW", "deg", (255, 198, 109))
 
         map_group = QGroupBox("GPS Harita")
         map_layout = QVBoxLayout(map_group)
@@ -394,32 +376,38 @@ class MainWindow(QMainWindow):
         title: str,
         y_unit: str,
         color: tuple[int, int, int],
+        row_span: int = 1,
+        col_span: int = 1,
     ) -> None:
         plot = pg.PlotWidget()
         plot.setBackground("#0c161f")
         plot.showGrid(x=True, y=True, alpha=0.2)
-        plot.setMinimumSize(210, 165)
-        plot.setMaximumHeight(260)
-        plot.setTitle(title, color="#9dc0d9", size="9pt")
-        plot.setLabel("left", y_unit)
-        plot.setLabel("bottom", "zaman(s)")
-        plot.showAxis("bottom", True)
+        plot.setMinimumSize(220, 176)
+        plot.setMaximumHeight(300)
+        plot.setTitle(f"{title} ({y_unit})", color="#9dc0d9", size="9pt")
         
-        # Sol eksen (y) — mevcut
+        # Sol eksen (y) — birim parantezli ve eksene yakın.
+        plot.setLabel("left", f"({y_unit})", color="#7fa6c2", size="8pt")
         plot.getAxis("left").setTextPen("#7fa6c2")
         plot.getAxis("left").setPen(pg.mkPen(color="#2e4f63", width=1))
-        plot.getAxis("left").setStyle(tickTextOffset=1, autoExpandTextSpace=True)
+        plot.getAxis("left").setStyle(tickTextOffset=0, autoExpandTextSpace=True)
+        plot.getAxis("left").setWidth(46)
 
-        # Alt eksen (x) — EKLENDİ
-        plot.getAxis("bottom").setTextPen("#7fa6c2")        # "#5f7f97" → daha parlak
-        plot.getAxis("bottom").setPen(pg.mkPen(color="#2e4f63", width=1))
-        plot.getAxis("bottom").setStyle(
+        # Alt eksen (x) — her grafikte gösterilir.
+        bottom_axis = plot.getAxis("bottom")
+        plot.setLabel("bottom", TIME_AXIS_LABEL, color="#7fa6c2", size="10pt")
+        bottom_axis.setLabel(TIME_AXIS_LABEL, color="#7fa6c2", size="10pt")
+        bottom_axis.showLabel(True)
+        bottom_axis.setTextPen("#7fa6c2")
+        bottom_axis.setPen(pg.mkPen(color="#2e4f63", width=1))
+        bottom_axis.setStyle(
             tickLength=-5,
             tickTextOffset=1,
             showValues=True,
             autoExpandTextSpace=True,
         )
-        plot.getAxis("bottom").setHeight(58)
+        bottom_axis.setHeight(64)
+        plot.showAxis("bottom", True)
 
         plot_item = plot.getPlotItem()
         if plot_item is None:
@@ -431,7 +419,7 @@ class MainWindow(QMainWindow):
         self.graph_curves[key] = curve
         self.graph_widgets[key] = plot
 
-        layout.addWidget(plot, row, col)
+        layout.addWidget(plot, row, col, row_span, col_span)
 
     def refresh_ports(self) -> None:
         current = self.port_combo.currentText()
@@ -650,10 +638,6 @@ class MainWindow(QMainWindow):
         self._series["descent_speed"].append(packet.descent_speed)
         self._series["temperature"].append(packet.temperature)
         self._series["battery"].append(packet.battery_voltage)
-        self._series["gps_altitude"].append(packet.gps_altitude)
-        self._series["pitch"].append(packet.pitch)
-        self._series["roll"].append(packet.roll)
-        self._series["yaw"].append(packet.yaw)
 
         x = list(self._x_data)
         for key, curve in self.graph_curves.items():
