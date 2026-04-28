@@ -1,7 +1,12 @@
 from collections import deque
+from io import BytesIO
 from math import cos, radians, sin
+from pathlib import Path
+from tempfile import gettempdir
+from typing import TYPE_CHECKING
 
-from PyQt5.QtCore import QPointF, QRectF, Qt
+import folium
+from PyQt5.QtCore import QPointF, QRectF, Qt, QUrl
 from PyQt5.QtGui import (
     QColor,
     QFont,
@@ -21,6 +26,15 @@ from PyQt5.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+
+try:
+    from PyQt5.QtWebEngineWidgets import QWebEngineView
+    WEBENGINE_AVAILABLE = True
+except ImportError:
+    WEBENGINE_AVAILABLE = False
+
+if TYPE_CHECKING:
+    from PyQt5.QtWebEngineWidgets import QWebEngineView
 
 
 class AttitudeWidget(QWidget):
@@ -166,7 +180,7 @@ class AttitudeWidget(QWidget):
         painter.setPen(QPen(QColor("#466279"), 1, Qt.PenStyle.DashLine))
         painter.drawLine(origin_2d, world_anchor)
 
-        #axis_len = min(canvas.width() * 0.24, 108.0)
+    
         axis_len = (cyl_len / 2.0) + 50.0
         roll_end, _ = self._project_point(
             self._rotate_point((axis_len, 0.0, 0.0), rot),
@@ -275,7 +289,6 @@ class AttitudeWidget(QWidget):
         if length < 1e-6:
             label_anchor = QPointF(start.x() + 16, start.y() - 12)
         else:
-            #nx, ny = -dy / length, dx / length
             ux, uy = dx / length, dy/length
             label_anchor = QPointF(
                 end.x() + (ux * 25),
@@ -364,10 +377,7 @@ class AttitudeWidget(QWidget):
         camera_dist: float,
     ) -> tuple[QPointF, float]:
         px, py, pz = point
-        depth = camera_dist - pz
-        if depth < 1.0:
-            depth = 1.0
-        k = scale / camera_dist#depth
+        k = scale / camera_dist
         sx = screen_center.x() + px * k
         sy = screen_center.y() - py * k
         return QPointF(sx, sy), pz
@@ -404,87 +414,188 @@ class GpsMapWidget(QWidget):
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self._points: deque[tuple[float, float, float]] = deque(maxlen=500)
+        self._map_file: str | None = None
+        self._center_lat: float = 39.0
+        self._center_lon: float = 35.0
+        self._map_view: "QWebEngineView | None" = None
+        self._telemetry_active: bool = False
+        self._start_new_segment_pending: bool = False
+        
         self.setMinimumSize(320, 160)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-
-    def update_position(self, lat: float, lon: float, alt: float) -> None:
-        self._points.append((lat, lon, alt))
-        self.update()
-
-    def paintEvent(self, a0: QPaintEvent | None) -> None:  # noqa: N802
-        _ = a0
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing)
-
-        painter.fillRect(self.rect(), QColor("#0f1a24"))
-        area = self.rect().adjusted(12, 12, -12, -12)
-        painter.fillRect(area, QColor("#132536"))
-
-        painter.setPen(QPen(QColor("#224258"), 1))
-        for i in range(1, 8):
-            x = area.left() + area.width() * i / 8.0
-            y = area.top() + area.height() * i / 8.0
-            painter.drawLine(int(x), area.top(), int(x), area.bottom())
-            painter.drawLine(area.left(), int(y), area.right(), int(y))
-
-        painter.setPen(QColor("#8db3cc"))
-        painter.drawText(
-            area.adjusted(8, 8, -8, -8),
-            Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft,
-            "GPS Harita",
-        )
-
-        if len(self._points) < 2:
-            painter.setPen(QColor("#90a9bc"))
-            painter.drawText(
-                area,
-                Qt.AlignmentFlag.AlignCenter,
-                "Harita bekleniyor...\nTelemetri geldikçe iz çizilecek",
+        
+        # QWebEngineView varsa, harita için onu kullan
+        if WEBENGINE_AVAILABLE:
+            layout = QVBoxLayout(self)
+            layout.setContentsMargins(0, 0, 0, 0)
+            layout.setSpacing(0)
+            
+            self._map_view = QWebEngineView()
+            layout.addWidget(self._map_view)
+            # İlk harita HTML'ini oluşturup yükle (sadece bir kez)
+            self._build_initial_map()
+            # overlay label: lat/lon/alt bilgisi (üstünde göster)
+            self._overlay_label = QLabel(self)
+            self._overlay_label.setStyleSheet(
+                "background-color: rgba(10, 18, 25, 0.7); color: #e6f4ff; padding:6px; border-radius:6px;"
             )
+            # use getattr to avoid static type-checker errors if attribute not exposed
+            attr = getattr(Qt, 'WA_TransparentForMouseEvents', None)
+            if attr is not None:
+                self._overlay_label.setAttribute(attr)
+            self._overlay_label.setText("LAT: -\nLON: -\nALT: - m")
+            self._overlay_label.adjustSize()
+        else:
+            # Fallback: Basit metin göster
+            layout = QVBoxLayout(self)
+            label = QLabel(
+                "PyQtWebEngine yüklenmedi.\n"
+                "Kurulum için: pip install PyQtWebEngine folium"
+            )
+            label.setStyleSheet("color: #aaa; background: #0f1a24;")
+            layout.addWidget(label)
+
+    def set_telemetry_active(self, active: bool) -> None:
+        self._telemetry_active = active
+        if active:
+            self._start_new_segment_pending = True
+
+    def prepare_new_track_segment(self) -> None:
+        self._start_new_segment_pending = True
+
+    def update_position(self, lat: float, lon: float, alt: float, auto_center: bool = True) -> None:
+        """Enlem, boylam ve yükseklik verisini güncelle, overlay'i güncelle ve
+        haritaya JS ile nokta ekle. Harita yeniden yüklenmez, böylece zoom/pan korunur."""
+        if not self._telemetry_active:
             return
 
-        lat_values = [p[0] for p in self._points]
-        lon_values = [p[1] for p in self._points]
+        self._points.append((lat, lon, alt))
+        self._center_lat = lat
+        self._center_lon = lon
 
-        lat_min, lat_max = min(lat_values), max(lat_values)
-        lon_min, lon_max = min(lon_values), max(lon_values)
+        # Update overlay label text
+        try:
+            if hasattr(self, '_overlay_label') and self._overlay_label:
+                self._overlay_label.setText(f"LAT: {lat:.6f}\nLON: {lon:.6f}\nALT: {alt:.2f} m")
+                self._overlay_label.adjustSize()
+                margin = 10
+                w = self._overlay_label.width()
+                self._overlay_label.move(self.width() - w - margin, margin)
+        except Exception:
+            pass
 
-        if abs(lat_max - lat_min) < 1e-9:
-            lat_min -= 0.0005
-            lat_max += 0.0005
-        if abs(lon_max - lon_min) < 1e-9:
-            lon_min -= 0.0005
-            lon_max += 0.0005
+        # Send JS to the page to add/move marker and extend polyline (None-safe)
+        if WEBENGINE_AVAILABLE and self._map_view is not None:
+            js = f"(function(){{ if(window.updatePosition) window.updatePosition({lat}, {lon}, {alt}, {'true' if auto_center else 'false'}, {'true' if self._start_new_segment_pending else 'false'}); }})();"
+            try:
+                page = self._map_view.page()
+                if page is not None and hasattr(page, 'runJavaScript'):
+                    page.runJavaScript(js)
+                self._start_new_segment_pending = False
+            except Exception:
+                pass
 
-        def to_xy(lat: float, lon: float) -> QPointF:
-            x_norm = (lon - lon_min) / (lon_max - lon_min)
-            y_norm = 1.0 - (lat - lat_min) / (lat_max - lat_min)
-            return QPointF(
-                area.left() + (x_norm * area.width()),
-                area.top() + (y_norm * area.height()),
-            )
+    def clear_track(self) -> None:
+        self._points.clear()
 
-        path = QPainterPath()
-        first = to_xy(self._points[0][0], self._points[0][1])
-        path.moveTo(first)
-        for lat, lon, _ in list(self._points)[1:]:
-            path.lineTo(to_xy(lat, lon))
+        if WEBENGINE_AVAILABLE and self._map_view is not None:
+            js = """
+(function(){
+    if(window.__track_polyline) { window.__track_polyline.setLatLngs([]); }
+    if(window.__track_marker) { window.map.removeLayer(window.__track_marker); window.__track_marker = null; }
+    window.__last_latlng = null;
+})();
+"""
+            try:
+                page = self._map_view.page()
+                if page is not None and hasattr(page, 'runJavaScript'):
+                    page.runJavaScript(js)
+            except Exception:
+                pass
 
-        painter.setPen(QPen(QColor("#58a8e0"), 2))
-        painter.drawPath(path)
+    def _render_map(self) -> None:
+        """Deprecated: kept for compatibility. Use _build_initial_map + JS updates instead."""
+        pass
 
-        curr_lat, curr_lon, curr_alt = self._points[-1]
-        last = to_xy(curr_lat, curr_lon)
-        painter.setBrush(QColor("#ff6b7f"))
-        painter.setPen(QPen(QColor("#ffc0cb"), 1))
-        painter.drawEllipse(last, 5, 5)
+    def _build_initial_map(self) -> None:
+        """Build initial folium map once and inject JS helpers for runtime updates.
 
-        painter.setPen(QColor("#b4d2e6"))
-        painter.drawText(
-            area.adjusted(8, 0, -8, -10),
-            Qt.AlignmentFlag.AlignBottom | Qt.AlignmentFlag.AlignLeft,
-            f"LAT: {curr_lat:.6f}  LON: {curr_lon:.6f}  ALT: {curr_alt:.2f} m",
-        )
+        The produced HTML defines window.updatePosition(lat, lon, alt, autoCenter) which will
+        create/move a marker and extend a polyline without reloading the page.
+        """
+        if not self._map_view or not WEBENGINE_AVAILABLE:
+            return
+
+        try:
+            m = folium.Map(location=[self._center_lat, self._center_lon], zoom_start=13, tiles="CartoDB positron")
+
+            # Save to temp file
+            temp_dir = Path(gettempdir())
+            self._map_file = str(temp_dir / "gps_map.html")
+            m.save(self._map_file)
+
+            # Read HTML and append helper JS
+            html = Path(self._map_file).read_text(encoding='utf8')
+
+            helpers_js = r"""
+<script>
+  (function(){
+    var waitForMap = function(cb){
+      if (window.map) { cb(); return; }
+      if (typeof L !== 'undefined' && document.querySelector('.leaflet-container')){
+        for (var k in window){ if (window[k] && window[k] instanceof L.Map){ window.map = window[k]; break; }}
+      }
+      if (window.map){ cb(); return; }
+      setTimeout(function(){ waitForMap(cb); }, 250);
+    };
+    waitForMap(function(){
+            if (!window.__track_polyline){
+                window.__track_polyline = L.polyline([], {color:'blue', weight:2, opacity:0.8}).addTo(window.map);
+      }
+                        window.__last_latlng = null;
+                        window.updatePosition = function(lat, lon, alt, autoCenter, startNewSegment){
+        try{
+          var latlng = [lat, lon];
+                    if (startNewSegment || !window.__track_polyline) {
+                        window.__track_polyline = L.polyline([], {color:'blue', weight:2, opacity:0.8}).addTo(window.map);
+                        window.__last_latlng = null;
+                    }
+          if (!window.__track_marker){
+            window.__track_marker = L.circleMarker(latlng, {radius:2, color:'red', fill:true, fillColor:'red', fillOpacity:0.9}).addTo(window.map);
+          } else { window.__track_marker.setLatLng(latlng); }
+          window.__track_polyline.addLatLng(latlng);
+                    window.__last_latlng = latlng;
+                    if (autoCenter) { window.map.panTo(latlng); }
+        }catch(e){ console.error('updatePosition error', e); }
+      };
+    });
+  })();
+</script>
+"""
+
+            BODY_CLOSE = '</body>'
+            if BODY_CLOSE in html:
+                html = html.replace(BODY_CLOSE, helpers_js + BODY_CLOSE)
+            else:
+                html = html + helpers_js
+
+            Path(self._map_file).write_text(html, encoding='utf8')
+            self._map_view.load(QUrl.fromLocalFile(self._map_file))
+
+        except Exception as e:
+            if self._map_view:
+                self._map_view.setHtml(f"<html><body><pre>Map build error: {e}</pre></body></html>")
+
+    def resizeEvent(self, a0):
+        # Position overlay label at top-right corner with margin
+        try:
+            if hasattr(self, '_overlay_label') and self._overlay_label:
+                margin = 10
+                w = self._overlay_label.width()
+                self._overlay_label.move(self.width() - w - margin, margin)
+        except Exception:
+            pass
+        return super().resizeEvent(a0)
 
 
 class ArasPanel(QFrame):

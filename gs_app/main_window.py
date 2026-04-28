@@ -144,8 +144,6 @@ class MainWindow(QMainWindow):
         self.live_follow_check = QCheckBox("Grafik Takip")
         self.live_follow_check.setChecked(True)
         self.live_follow_check.toggled.connect(self.on_live_follow_toggled)
-        self.reset_follow_btn = QPushButton("Takibi Sıfırla")
-        self.reset_follow_btn.clicked.connect(self.reset_graph_view)
         self.follow_status_label = QLabel("Takip: AÇIK")
         self.follow_status_label.setStyleSheet("color:#8fd3ff; font-weight:600;")
 
@@ -178,7 +176,6 @@ class MainWindow(QMainWindow):
         row1.addWidget(refresh_btn)
         row1.addWidget(self.connect_btn)
         row1.addWidget(self.live_follow_check)
-        row1.addWidget(self.reset_follow_btn)
         row1.addWidget(self.follow_status_label)
         row1.addStretch(1)
 
@@ -391,12 +388,11 @@ class MainWindow(QMainWindow):
         plot.getAxis("left").setTextPen("#7fa6c2")
         plot.getAxis("left").setPen(pg.mkPen(color="#2e4f63", width=1))
         plot.getAxis("left").setStyle(tickTextOffset=0, autoExpandTextSpace=True)
-        plot.getAxis("left").setWidth(46)
+        plot.getAxis("left").setWidth(70)
 
         # Alt eksen (x) — her grafikte gösterilir.
         bottom_axis = plot.getAxis("bottom")
         plot.setLabel("bottom", TIME_AXIS_LABEL, color="#7fa6c2", size="10pt")
-        bottom_axis.setLabel(TIME_AXIS_LABEL, color="#7fa6c2", size="10pt")
         bottom_axis.showLabel(True)
         bottom_axis.setTextPen("#7fa6c2")
         bottom_axis.setPen(pg.mkPen(color="#2e4f63", width=1))
@@ -406,7 +402,7 @@ class MainWindow(QMainWindow):
             showValues=True,
             autoExpandTextSpace=True,
         )
-        bottom_axis.setHeight(64)
+        bottom_axis.setHeight(32)
         plot.showAxis("bottom", True)
 
         plot_item = plot.getPlotItem()
@@ -468,6 +464,9 @@ class MainWindow(QMainWindow):
         self.serial_worker.command_sent.connect(self.on_command_sent)
         self.serial_worker.start()
 
+        self.map_widget.set_telemetry_active(True)
+        self.map_widget.prepare_new_track_segment()
+
         self.connect_btn.setText(STOP_TELEMETRY_TEXT)
         self.port_combo.setEnabled(False)
         self.baud_combo.setEnabled(False)
@@ -478,6 +477,8 @@ class MainWindow(QMainWindow):
         if self.serial_worker:
             self.serial_worker.stop()
             self.serial_worker = None
+
+        self.map_widget.set_telemetry_active(False)
 
         self.connect_btn.setText(START_TELEMETRY_TEXT)
         self.port_combo.setEnabled(True)
@@ -542,12 +543,6 @@ class MainWindow(QMainWindow):
     def on_live_follow_toggled(self, enabled: bool) -> None:
         self._live_follow_enabled = enabled
         self.follow_status_label.setText("Takip: AÇIK" if enabled else "Takip: KAPALI")
-        if enabled:
-            self.reset_graph_view()
-
-    def reset_graph_view(self) -> None:
-        self._live_follow_enabled = True
-        self.live_follow_check.setChecked(True)
         self._apply_live_follow_ranges()
 
     def on_graph_range_changed(self, key: str) -> None:
@@ -623,7 +618,12 @@ class MainWindow(QMainWindow):
 
         self.aras_panel.update_code(packet.error_code)
         self.attitude_widget.set_attitude(packet.pitch, packet.roll, packet.yaw)
-        self.map_widget.update_position(packet.gps_latitude, packet.gps_longitude, packet.gps_altitude)
+        self.map_widget.update_position(
+            packet.gps_latitude,
+            packet.gps_longitude,
+            packet.gps_altitude,
+            auto_center=self._live_follow_enabled,
+        )
 
         if alarms.any_alarm:
             now = time.time()
