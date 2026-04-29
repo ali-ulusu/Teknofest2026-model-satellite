@@ -59,8 +59,6 @@ class MainWindow(QMainWindow):
         self.serial_worker: SerialWorker | None = None
         self.video_worker: VideoWorker | None = None
         self._last_alarm_beep = 0.0
-        self._manual_separation_sent = False
-        self._emergency_parachute_sent = False
         self._live_follow_enabled = True
         self._internal_range_update = False
         self._graph_window_seconds = 45.0
@@ -118,9 +116,10 @@ class MainWindow(QMainWindow):
         row2 = QHBoxLayout()
 
         self.port_combo = QComboBox()
-        self.port_combo.setMinimumWidth(130)
+        self.port_combo.setMinimumWidth(170)
 
         self.baud_combo = QComboBox()
+        self.baud_combo.setMinimumWidth(110)
         for baud in BAUD_RATES:
             self.baud_combo.addItem(str(baud))
         self.baud_combo.setCurrentText("115200")
@@ -436,8 +435,6 @@ class MainWindow(QMainWindow):
         competition_mode = self.competition_mode_check.isChecked()
         port_name = self.port_combo.currentText().strip()
 
-        self._manual_separation_sent = False
-        self._emergency_parachute_sent = False
         self._sample_index = 0
         self._x_data.clear()
         for series in self._series.values():
@@ -531,14 +528,10 @@ class MainWindow(QMainWindow):
         self._send_control_command(command, "Bonus Komut")
 
     def send_manual_separation_command(self) -> None:
-        sent = self._send_control_command(MANUAL_SEPARATION_COMMAND, "Manuel Ayrılma")
-        if sent:
-            self._manual_separation_sent = True
+        self._send_control_command(MANUAL_SEPARATION_COMMAND, "Manuel Ayrılma")
 
     def send_emergency_parachute_command(self) -> None:
-        sent = self._send_control_command(EMERGENCY_PARACHUTE_COMMAND, "Acil Paraşüt")
-        if sent:
-            self._emergency_parachute_sent = True
+        self._send_control_command(EMERGENCY_PARACHUTE_COMMAND, "Acil Paraşüt")
 
     def on_live_follow_toggled(self, enabled: bool) -> None:
         self._live_follow_enabled = enabled
@@ -597,9 +590,6 @@ class MainWindow(QMainWindow):
             self._append_raw_line(f"[PARSE-ERROR] {exc}")
             return
 
-        packet.error_code = self._build_effective_error_code(packet)
-        packet.raw_line = self._rewrite_packet_error_code(packet.raw_line, packet.error_code)
-
         alarms = decode_alarm_state(packet)
         self.csv_logger.log_packet(packet, alarms)
 
@@ -644,48 +634,6 @@ class MainWindow(QMainWindow):
             curve.setData(x, list(self._series[key]))
 
         self._apply_live_follow_ranges()
-
-    def _build_effective_error_code(self, packet) -> str:
-        # Bit ordering from left-to-right in the 4-char string:
-        # [0]=descent speed alarm (sagdan 4), [1]=GPS alarm (sagdan 3),
-        # [2]=separation alarm (sagdan 2), [3]=emergency parachute (sagdan 1).
-        bits = list(packet.error_code)
-
-        bits[0] = "1" if not (8.0 <= packet.descent_speed <= 10.0) else "0"
-        bits[1] = "0" if self._has_valid_gps(packet.gps_latitude, packet.gps_longitude) else "1"
-
-        if self._manual_separation_sent:
-            bits[2] = "0"
-
-        if self._emergency_parachute_sent:
-            bits[3] = "1"
-
-        return "".join(bits)
-
-    @staticmethod
-    def _has_valid_gps(lat: float, lon: float) -> bool:
-        if abs(lat) < 1e-6 and abs(lon) < 1e-6:
-            return False
-        if not (-90.0 <= lat <= 90.0):
-            return False
-        if not (-180.0 <= lon <= 180.0):
-            return False
-        return True
-
-    @staticmethod
-    def _rewrite_packet_error_code(raw_line: str, error_code: str) -> str:
-        line = (raw_line or "").strip()
-        has_frame = line.startswith("<") and line.endswith(">")
-        if has_frame:
-            line = line[1:-1].strip()
-
-        parts = [part.strip() for part in line.split(",")]
-        if len(parts) != 17:
-            return raw_line
-
-        parts[2] = error_code
-        rewritten = ",".join(parts)
-        return f"<{rewritten}>" if has_frame else rewritten
 
     def _append_raw_line(self, text: str) -> None:
         self.raw_text.appendPlainText(text)

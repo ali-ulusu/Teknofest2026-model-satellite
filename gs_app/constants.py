@@ -109,8 +109,24 @@ QLineEdit, QComboBox, QPlainTextEdit {
     background-color: #0d1821;
     border: 1px solid #274152;
     border-radius: 6px;
-    padding: 4px;
+    padding: 4px 10px 4px 6px;
     color: #e2edf5;
+}
+QComboBox {
+    padding-right: 26px;
+    min-height: 22px;
+}
+QComboBox::drop-down {
+    width: 22px;
+    border-left: 1px solid #274152;
+}
+QComboBox QAbstractItemView {
+    background-color: #ffffff;
+    selection-background-color: #cfe8ff;
+    selection-color: #000000;
+}
+QComboBox QAbstractItemView::item {
+    color: #000000;
 }
 QLabel[role='metric'] {
     color: #8eb2c9;

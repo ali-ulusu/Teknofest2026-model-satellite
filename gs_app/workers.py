@@ -10,6 +10,7 @@ import serial
 from PyQt5.QtCore import QThread, pyqtSignal
 
 from gs_app.constants import VIDEO_LOG_DIR
+from gs_app.telemetry import RHRHRH_PATTERN
 
 
 class SerialWorker(QThread):
@@ -37,6 +38,7 @@ class SerialWorker(QThread):
         self._running = True
         self._command_queue: queue.Queue[str] = queue.Queue()
         self._serial = None
+        self._last_sim_command = "1R1G1B"
 
     def run(self) -> None:
         if self.simulation_mode:
@@ -81,6 +83,9 @@ class SerialWorker(QThread):
         if self.simulation_mode:
             while not self._command_queue.empty():
                 cmd = self._command_queue.get_nowait()
+                normalized = cmd.strip().upper()
+                if RHRHRH_PATTERN.match(normalized):
+                    self._last_sim_command = normalized
                 self.command_sent.emit(f"SIM-CMD>{cmd}")
             return
 
@@ -98,33 +103,129 @@ class SerialWorker(QThread):
         self.connection_state.emit(True, f"Simülasyon modu aktif ({hz:.1f} Hz)")
         packet_no = 1
         t = 0.0
+        dt = self.simulation_period_s
+
+        base_lat = 41.2527
+        base_lon = 29.0420
+        drift_radius = 0.0010
+        last_gps_lat = base_lat
+        last_gps_lon = base_lon
+        last_gps_alt = 0.0
+
+        release_altitude = random.uniform(1600.0, 1800.0)
+        altitude = 0.0
+        phase = "ready"
+        ready_remaining = 5.0
+        separation_done = False
+        separation_delay_remaining = 0.0
+        station_keep_remaining = 0.0
+        gps_drop_remaining = 0.0
+        descent_alarm_remaining = 0.0
+        emergency_triggered = False
 
         while self._running:
-            t += self.simulation_period_s
-            altitude = max(0.0, 450.0 - (t * 1.7) + (10.0 * math.sin(t / 4.0)))
-            descent_speed = 8.8 + (1.5 * math.sin(t / 2.7))
-            pressure = 101325.0 - (altitude * 11.8) + random.uniform(-15.0, 15.0)
-            temperature = 23.0 - (0.005 * altitude) + random.uniform(-0.4, 0.4)
-            battery = max(8.6, 12.1 - (packet_no * 0.0014))
-            lat = 39.925533 + (0.0012 * math.cos(t / 18.0))
-            lon = 32.866287 + (0.0012 * math.sin(t / 18.0))
-            gps_alt = altitude + random.uniform(-2.0, 2.0)
-            pitch = 30.0 * math.sin(t / 4.5)
-            roll = 50.0 * math.sin(t / 3.8)
-            yaw = (t * 9.0) % 360.0
+            t += dt
 
-            status = self._derive_status(altitude)
+            if phase == "ready":
+                status = 0
+                descent_speed = 0.0
+                altitude = 0.0
+                ready_remaining -= dt
+                if ready_remaining <= 0:
+                    phase = "ascent"
+            elif phase == "ascent":
+                status = 1
+                climb_rate = 28.0 + (2.0 * math.sin(t / 3.0))
+                altitude = min(release_altitude, altitude + (climb_rate * dt))
+                descent_speed = -climb_rate
+                if altitude >= release_altitude:
+                    phase = "carrier"
+            elif phase == "carrier":
+                status = 2
+                descent_speed = 14.0 + (1.5 * math.sin(t / 5.0))
+                altitude = max(1000.0, altitude - (descent_speed * dt))
+                if altitude <= 1000.0:
+                    phase = "separation"
+                    separation_delay_remaining = 4.0
+            elif phase == "separation":
+                status = 3
+                descent_speed = 0.8 + (0.4 * math.sin(t / 2.0))
+                altitude = max(995.0, altitude - (descent_speed * dt))
+                separation_delay_remaining -= dt
+                if separation_delay_remaining <= 0:
+                    separation_done = True
+                    phase = "payload"
+            elif phase == "payload":
+                status = 4
+                descent_speed = 9.0 + (1.0 * math.sin(t / 4.5))
+                if descent_alarm_remaining <= 0 and 560.0 <= altitude <= 620.0:
+                    descent_alarm_remaining = 6.0
+                if descent_alarm_remaining > 0:
+                    descent_speed = 11.5
+                    descent_alarm_remaining -= dt
+                altitude = max(200.0, altitude - (descent_speed * dt))
+                if gps_drop_remaining <= 0 and 760.0 <= altitude <= 820.0:
+                    gps_drop_remaining = 5.0
+                if altitude <= 200.0:
+                    phase = "station"
+                    station_keep_remaining = 10.0
+            elif phase == "station":
+                status = 4
+                descent_speed = 0.3 + (0.3 * math.sin(t / 3.0))
+                altitude = 200.0 + (0.6 * math.sin(t / 4.0))
+                station_keep_remaining -= dt
+                if station_keep_remaining <= 0:
+                    phase = "final"
+            elif phase == "final":
+                status = 4
+                descent_speed = 9.0 + (0.8 * math.sin(t / 3.7))
+                altitude = max(0.0, altitude - (descent_speed * dt))
+                if not emergency_triggered and altitude <= 40.0:
+                    emergency_triggered = True
+                if altitude <= 0.0:
+                    phase = "landed"
+            else:
+                status = 5
+                descent_speed = 0.0
+                altitude = 0.0
 
-            bit1 = "0" if 8.0 <= descent_speed <= 10.0 else "1"
-            bit2 = "1" if packet_no % 67 == 0 else "0"
-            bit3 = "1" if status >= 3 and packet_no % 121 == 0 else "0"
-            bit4 = "1" if altitude < 25 and random.random() > 0.97 else "0"
+            gps_valid = True
+            if gps_drop_remaining > 0:
+                gps_valid = False
+                gps_drop_remaining -= dt
+
+            if gps_valid:
+                drift = drift_radius * (0.2 + (altitude / 1800.0))
+                lat = base_lat + (drift * math.cos(t / 18.0))
+                lon = base_lon + (drift * math.sin(t / 18.0))
+                gps_alt = altitude + random.uniform(-2.0, 2.0)
+                last_gps_lat = lat
+                last_gps_lon = lon
+                last_gps_alt = gps_alt
+            else:
+                lat = last_gps_lat
+                lon = last_gps_lon
+                gps_alt = last_gps_alt
+
+            pressure = (101325.0 * math.exp(-altitude / 8434.5)) + random.uniform(-12.0, 12.0)
+            temperature = 15.0 - (0.0065 * altitude) + random.uniform(-0.4, 0.4)
+            battery = max(8.6, 12.1 - (packet_no * 0.0012))
+
+            attitude_scale = 0.4 if phase in {"station", "landed"} else 1.0
+            pitch = attitude_scale * (20.0 * math.sin(t / 4.2))
+            roll = attitude_scale * (30.0 * math.sin(t / 3.6))
+            yaw = (t * 8.0) % 360.0
+
+            payload_active = separation_done and phase in {"payload", "station", "final", "landed"}
+            descent_ok = True if phase == "station" else 8.0 <= descent_speed <= 10.0
+            bit1 = "1" if payload_active and not descent_ok else "0"
+            bit2 = "1" if not gps_valid else "0"
+            separation_expected = phase in {"separation", "payload", "station", "final", "landed"}
+            bit3 = "1" if separation_expected and not separation_done else "0"
+            bit4 = "1" if emergency_triggered else "0"
             error_code = f"{bit1}{bit2}{bit3}{bit4}"
 
-            r_code = random.randint(0, 2)
-            g_code = random.randint(0, 2)
-            b_code = random.randint(0, 2)
-            rhrhrh = f"{r_code}R{g_code}G{b_code}B"
+            rhrhrh = self._last_sim_command
 
             send_time = datetime.now().strftime("%d/%m/%Y %H:%M:%S")
 
@@ -153,21 +254,9 @@ class SerialWorker(QThread):
             self._flush_outgoing_commands()
             self.line_received.emit(simulated_line)
             packet_no += 1
-            time.sleep(self.simulation_period_s)
+            time.sleep(dt)
 
         self.connection_state.emit(False, "Simülasyon durduruldu")
-
-    @staticmethod
-    def _derive_status(altitude: float) -> int:
-        if altitude > 360:
-            return 1
-        if altitude > 230:
-            return 2
-        if altitude > 170:
-            return 3
-        if altitude > 20:
-            return 4
-        return 5
 
 
 class VideoWorker(QThread):
