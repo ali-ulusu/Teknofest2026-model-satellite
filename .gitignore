@@ -39,6 +39,19 @@ spec_text.txt
 .coverage
 htmlcov/
 
+# Python tooling caches
+.mypy_cache/
+.ruff_cache/
+.pytype/
+.tox/
+.nox/
+.cache/
+__pypackages__/
+.python-version
+.tool-versions
+.envrc
+.direnv/
+
 # Notebook checkpoints
 .ipynb_checkpoints/
 
