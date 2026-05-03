@@ -6,7 +6,7 @@ import cv2
 import pyqtgraph as pg
 import serial.tools.list_ports
 from PyQt5.QtCore import Qt
-from PyQt5.QtGui import QImage, QPixmap, QTextCursor
+from PyQt5.QtGui import QColor, QImage, QPixmap, QTextCharFormat, QTextCursor
 from PyQt5.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -666,9 +666,21 @@ class MainWindow(QMainWindow):
         self._apply_live_follow_ranges()
 
     def _append_raw_line(self, text: str) -> None:
-        self.raw_text.appendPlainText(text)
+        clean_text = text.rstrip("\n")
         cursor = self.raw_text.textCursor()
         cursor.movePosition(QTextCursor.End)
+
+        fmt = self._format_for_raw_line(clean_text)
+        default_fmt = QTextCharFormat()
+        if fmt is None:
+            cursor.insertText(clean_text)
+            cursor.insertText("\n")
+        else:
+            cursor.insertText(clean_text, fmt)
+            cursor.insertText("\n", default_fmt)
+
+        cursor.setCharFormat(default_fmt)
+
         self.raw_text.setTextCursor(cursor)
         self.raw_text.ensureCursorVisible()
 
@@ -678,6 +690,21 @@ class MainWindow(QMainWindow):
             cursor.select(QTextCursor.BlockUnderCursor)
             cursor.removeSelectedText()
             cursor.deleteChar()
+
+    @staticmethod
+    def _format_for_raw_line(text: str) -> QTextCharFormat | None:
+        if "SIM-CMD>AYRILMA:" in text:
+            color = QColor("#ff6b6b")
+        elif "SIM-CMD>PARASUT:" in text:
+            color = QColor("#f4d35e")
+        elif "SIM-CMD>BONUS RHRHRH:" in text:
+            color = QColor("#4da3ff")
+        else:
+            return None
+
+        fmt = QTextCharFormat()
+        fmt.setForeground(color)
+        return fmt
 
     def toggle_video(self) -> None:
         if self.video_worker and self.video_worker.isRunning():
