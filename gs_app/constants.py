@@ -129,6 +129,13 @@ QComboBox QAbstractItemView {
 QComboBox QAbstractItemView::item {
     color: #000000;
 }
+QMessageBox {
+    background-color: #ffffff;
+    color: #000000;
+}
+QMessageBox QLabel {
+    color: #000000;
+}
 QLabel[role='metric'] {
     color: #8eb2c9;
 }

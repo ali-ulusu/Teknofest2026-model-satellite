@@ -1,5 +1,6 @@
 import re
 import time
+from datetime import datetime
 from collections import deque
 
 import cv2
@@ -335,7 +336,7 @@ class MainWindow(QMainWindow):
 
     def _build_bottom_panel(self) -> QWidget:
         wrapper = QWidget()
-        layout = QVBoxLayout(wrapper)
+        layout = QHBoxLayout(wrapper)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(6)
 
@@ -361,7 +362,31 @@ class MainWindow(QMainWindow):
         telemetry_layout.addWidget(telemetry_header)
         telemetry_layout.addWidget(self.raw_text)
 
-        layout.addWidget(telemetry_group, 1)
+        command_group = QGroupBox("Telekomut Akışı")
+        command_layout = QVBoxLayout(command_group)
+        command_header = QLabel("TARİH | SAAT | TELEKOMUT")
+        command_header.setWordWrap(True)
+        command_header.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        command_header.setStyleSheet(
+            "color:#9ec3dd; background:#0f1f2c; border:1px solid #28465c;"
+            "padding:6px; border-radius:6px; font-size:10px;"
+        )
+
+        self.command_text = QPlainTextEdit()
+        self.command_text.setReadOnly(True)
+        self.command_text.setPlaceholderText("Telekomutlar burada listelenir")
+        self.command_text.setStyleSheet(
+            "background:#09131c; color:#d8e8f4; border:1px solid #274152;"
+            "font-family:'Menlo','Consolas','Courier New',monospace; font-size:11px;"
+        )
+        self.command_text.setMinimumHeight(180)
+        self.command_text.setMinimumWidth(260)
+
+        command_layout.addWidget(command_header)
+        command_layout.addWidget(self.command_text)
+
+        layout.addWidget(telemetry_group, 3)
+        layout.addWidget(command_group, 1)
         return wrapper
 
     def _add_graph(
@@ -501,7 +526,9 @@ class MainWindow(QMainWindow):
         self._append_raw_line(f"[SERIAL-ERROR] {text}")
 
     def on_command_sent(self, command: str) -> None:
-        self._append_raw_line(f"[CMD] {command}")
+        timestamp = datetime.now().strftime("%d/%m/%Y %H:%M:%S")
+        self._append_raw_line(f"{timestamp} [CMD] {command}")
+        self._append_command_line(f"{timestamp} [CMD] {command}")
 
     def _send_control_command(
         self,
@@ -666,8 +693,14 @@ class MainWindow(QMainWindow):
         self._apply_live_follow_ranges()
 
     def _append_raw_line(self, text: str) -> None:
+        self._append_text_line(self.raw_text, text)
+
+    def _append_command_line(self, text: str) -> None:
+        self._append_text_line(self.command_text, text)
+
+    def _append_text_line(self, target: QPlainTextEdit, text: str) -> None:
         clean_text = text.rstrip("\n")
-        cursor = self.raw_text.textCursor()
+        cursor = target.textCursor()
         cursor.movePosition(QTextCursor.End)
 
         fmt = self._format_for_raw_line(clean_text)
@@ -681,11 +714,11 @@ class MainWindow(QMainWindow):
 
         cursor.setCharFormat(default_fmt)
 
-        self.raw_text.setTextCursor(cursor)
-        self.raw_text.ensureCursorVisible()
+        target.setTextCursor(cursor)
+        target.ensureCursorVisible()
 
-        while self.raw_text.blockCount() > RAW_TEXT_MAX_LINES:
-            cursor = self.raw_text.textCursor()
+        while target.blockCount() > RAW_TEXT_MAX_LINES:
+            cursor = target.textCursor()
             cursor.movePosition(QTextCursor.Start)
             cursor.select(QTextCursor.BlockUnderCursor)
             cursor.removeSelectedText()
