@@ -2,6 +2,7 @@ import math
 import queue
 import random
 import time
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
@@ -11,6 +12,13 @@ from PyQt5.QtCore import QThread, pyqtSignal
 
 from gs_app.constants import VIDEO_LOG_DIR
 from gs_app.telemetry import RHRHRH_PATTERN
+
+
+@dataclass(frozen=True)
+class CommandEnvelope:
+    payload: bytes
+    label: str
+    iot_command: str | None = None
 
 
 class SerialWorker(QThread):
@@ -36,7 +44,7 @@ class SerialWorker(QThread):
         self.team_no = team_no
         self.simulation_period_s = 1.0 if self.competition_mode else 0.25
         self._running = True
-        self._command_queue: queue.Queue[str] = queue.Queue()
+        self._command_queue: queue.Queue[CommandEnvelope] = queue.Queue()
         self._serial = None
         self._last_sim_command = "1R1G1B"
 
@@ -74,29 +82,29 @@ class SerialWorker(QThread):
         self._running = False
         self.wait(1500)
 
-    def queue_command(self, command: str) -> None:
-        if not command:
+    def queue_command(self, payload: bytes, label: str, iot_command: str | None = None) -> None:
+        if not payload:
             return
-        self._command_queue.put(command)
+        self._command_queue.put(CommandEnvelope(payload=payload, label=label, iot_command=iot_command))
 
     def _flush_outgoing_commands(self) -> None:
         if self.simulation_mode:
             while not self._command_queue.empty():
-                cmd = self._command_queue.get_nowait()
-                normalized = cmd.strip().upper()
-                if RHRHRH_PATTERN.match(normalized):
-                    self._last_sim_command = normalized
-                self.command_sent.emit(f"SIM-CMD>{cmd}")
+                envelope = self._command_queue.get_nowait()
+                if envelope.iot_command:
+                    normalized = envelope.iot_command.strip().upper()
+                    if RHRHRH_PATTERN.match(normalized):
+                        self._last_sim_command = normalized
+                self.command_sent.emit(f"SIM-CMD>{envelope.label}")
             return
 
         if not self._serial or not self._serial.is_open:
             return
 
         while not self._command_queue.empty():
-            cmd = self._command_queue.get_nowait()
-            payload = (cmd + "\n").encode("utf-8")
-            self._serial.write(payload)
-            self.command_sent.emit(cmd)
+            envelope = self._command_queue.get_nowait()
+            self._serial.write(envelope.payload)
+            self.command_sent.emit(envelope.label)
 
     def _run_simulation(self) -> None:
         hz = 1.0 / self.simulation_period_s

@@ -36,6 +36,7 @@ from gs_app.constants import (
 )
 from gs_app.logging_utils import GroundStationCsvLogger
 from gs_app.telemetry import TelemetryParseError, decode_alarm_state, parse_telemetry_line, status_to_label
+from gs_app.telecommand import TelecommandPacker
 from gs_app.widgets import ArasPanel, AttitudeWidget, GpsMapWidget, MetricCard
 from gs_app.workers import SerialWorker, VideoWorker
 
@@ -43,8 +44,8 @@ from gs_app.workers import SerialWorker, VideoWorker
 RHRHRH_PATTERN = re.compile(r"^[0-2][Rr][0-2][Gg][0-2][Bb]$")
 START_TELEMETRY_TEXT = "Telemetri Başlat"
 STOP_TELEMETRY_TEXT = "Telemetri Durdur"
-MANUAL_SEPARATION_COMMAND = "AYRIL"
-EMERGENCY_PARACHUTE_COMMAND = "PARASUT"
+MANUAL_SEPARATION_LABEL = "AYRILMA"
+EMERGENCY_PARACHUTE_LABEL = "PARASUT"
 TIME_AXIS_LABEL = "zaman(s)"
 
 
@@ -502,8 +503,14 @@ class MainWindow(QMainWindow):
     def on_command_sent(self, command: str) -> None:
         self._append_raw_line(f"[CMD] {command}")
 
-    def _send_control_command(self, command: str, title: str) -> bool:
-        if not command:
+    def _send_control_command(
+        self,
+        payload: bytes,
+        title: str,
+        iot_command: str | None = None,
+        label_prefix: str | None = None,
+    ) -> bool:
+        if not payload:
             QMessageBox.warning(self, title, "Komut boş olamaz")
             return False
 
@@ -511,8 +518,10 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, title, "Önce telemetri bağlantısını başlatın")
             return False
 
-        self.serial_worker.queue_command(command)
-        self._show_status_message(f"{title} komutu gönderildi: {command}", 3500)
+        prefix = label_prefix or title
+        label = f"{prefix}: {self._format_frame_label(payload, iot_command)}"
+        self.serial_worker.queue_command(payload, label, iot_command=iot_command)
+        self._show_status_message(f"{title} komutu gönderildi", 3500)
         return True
 
     def send_bonus_command(self) -> None:
@@ -525,13 +534,34 @@ class MainWindow(QMainWindow):
             )
             return
 
-        self._send_control_command(command, "Bonus Komut")
+        payload = TelecommandPacker.build_iot_packet(command)
+        self._send_control_command(payload, "Bonus Komut", iot_command=command, label_prefix="BONUS RHRHRH")
 
     def send_manual_separation_command(self) -> None:
-        self._send_control_command(MANUAL_SEPARATION_COMMAND, "Manuel Ayrılma")
+        payload = TelecommandPacker.build_disconnect_packet()
+        self._send_control_command(payload, "Manuel Ayrılma", label_prefix="AYRILMA")
 
     def send_emergency_parachute_command(self) -> None:
-        self._send_control_command(EMERGENCY_PARACHUTE_COMMAND, "Acil Paraşüt")
+        payload = TelecommandPacker.build_parachute_packet()
+        self._send_control_command(payload, "Acil Paraşüt", label_prefix="PARASUT")
+
+    @staticmethod
+    def _format_frame_label(payload: bytes, iot_command: str | None) -> str:
+        if len(payload) < 5:
+            return " ".join(f"0x{byte:02X}" for byte in payload)
+
+        sync1 = payload[0]
+        sync2 = payload[1]
+        opcode = payload[2]
+        checksum = payload[-2]
+        terminator = payload[-1]
+
+        parts = [f"0x{sync1:02X}", f"0x{sync2:02X}", f"0x{opcode:02X}"]
+        if iot_command:
+            parts.append(iot_command)
+        parts.append(f"0x{checksum:02X}")
+        parts.append(f"0x{terminator:02X}")
+        return " ".join(parts)
 
     def on_live_follow_toggled(self, enabled: bool) -> None:
         self._live_follow_enabled = enabled
