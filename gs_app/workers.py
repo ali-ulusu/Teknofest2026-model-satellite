@@ -212,7 +212,7 @@ class SerialWorker(QThread):
             battery = max(8.6, 12.1 - (packet_no * 0.0012))
 
             attitude_scale = 0.4 if phase in {"station", "landed"} else 1.0
-            pitch = attitude_scale * (20.0 * math.sin(t / 4.2))
+            pitch = attitude_scale * (2 * math.sin(t / 4.2))
             roll = attitude_scale * (30.0 * math.sin(t / 3.6))
             yaw = (t * 8.0) % 360.0
 

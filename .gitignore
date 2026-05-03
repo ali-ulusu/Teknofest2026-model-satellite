@@ -18,6 +18,7 @@ pyvenv.cfg
 build/
 dist/
 *.egg-info/
+*.spec
 
 # Logs/runtime
 logs/
