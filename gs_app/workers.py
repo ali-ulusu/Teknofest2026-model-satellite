@@ -131,6 +131,15 @@ class SerialWorker(QThread):
         descent_alarm_remaining = 0.0
         emergency_triggered = False
 
+        def sim_pitch(time_s: float, altitude_m: float) -> float:
+            return (6.0 * math.sin(time_s / 5.5)) + (1.2 * math.sin(altitude_m / 180.0))
+
+        def sim_roll(time_s: float, altitude_m: float) -> float:
+            return (5.0 * math.cos(time_s / 6.5)) + (1.0 * math.sin(altitude_m / 200.0))
+
+        def sim_yaw(time_s: float) -> float:
+            return (time_s * 2.0 + 12.0 * math.sin(time_s / 9.0)) % 360.0
+
         while self._running:
             t += dt
 
@@ -220,10 +229,13 @@ class SerialWorker(QThread):
             battery = max(8.6, 12.1 - (packet_no * 0.0012))
 
             # Keep the satellite upright by default; yaw sweeps 0-360 at 1 deg/sec.
-            pitch = 0.0
-            roll = 0.0
-            yaw = (t * 1.0) % 360.0
-            
+            # pitch = 0.0
+            # roll = 0.0
+            # yaw = (t * 1.0) % 360.0
+            pitch = sim_pitch(t, altitude)
+            roll = sim_roll(t, altitude)
+            yaw = sim_yaw(t)
+
 
             payload_active = separation_done and phase in {"payload", "station", "final", "landed"}
             descent_ok = True if phase == "station" else 8.0 <= descent_speed <= 10.0

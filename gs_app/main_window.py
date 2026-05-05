@@ -434,7 +434,9 @@ class MainWindow(QMainWindow):
         if plot_item is None:
             return
         view_box = plot_item.getViewBox()
-        view_box.sigRangeChanged.connect(lambda _, __, graph_key=key: self.on_graph_range_changed(graph_key))
+        view_box.sigRangeChanged.connect(
+            lambda *args, graph_key=key: self.on_graph_range_changed(graph_key, *args)
+        )
         
         curve = plot.plot([], [], pen=pg.mkPen(color=color, width=2))
         self.graph_curves[key] = curve
@@ -595,7 +597,7 @@ class MainWindow(QMainWindow):
         self.follow_status_label.setText("Takip: AÇIK" if enabled else "Takip: KAPALI")
         self._apply_live_follow_ranges()
 
-    def on_graph_range_changed(self, key: str) -> None:
+    def on_graph_range_changed(self, key: str, *_args) -> None:
         if self._internal_range_update or not self._live_follow_enabled or not self._x_data:
             return
 
