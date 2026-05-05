@@ -86,14 +86,19 @@ class AttitudeWidget(QWidget):
         )
         world_anchor = QPointF(model_center.x(), canvas.bottom() - 20)
 
-        rot = self._rotation_matrix(self.roll, self.pitch, self.yaw)
+        # Yaw ve Roll eksenleri yer degistirildi: yaw X (roll) ekseninde, roll Z (yaw) ekseninde.
+        # Sifir acida eksenleri EK-2'ye hizalamak icin baz rotasyon:
+        # - Yaw ekseni asagi (dunya merkezine)
+        # - Pitch ekseni saga
+        base_rot = self._rotation_matrix(0.0, 0.0, -90.0)
+        rot = self._mat_mul(base_rot, self._rotation_matrix(self.yaw, self.pitch, self.roll))
 
         # Cylindrical model (continuous 3D surface)
         seg_count = 48
         cyl_len = min(canvas.width()*1.74 , canvas.height() *2.46)
         cyl_rad = min(canvas.height()*0.48 , canvas.width()*0.40)
         proj_scale = min(canvas.width(), canvas.height()) * 0.78
-        camera_dist = 560.0
+        camera_dist = 720.0
 
         ring_a = []
         ring_b = []
@@ -176,7 +181,7 @@ class AttitudeWidget(QWidget):
         self._draw_tag(painter, mid, "Görev Yükü", fg=QColor("#fff7fa"))
 
         # Reference line to world-center label.
-        origin_2d, _ = self._project_point((0.0, 0.0, 0.0), model_center, 250.0, 520.0)
+        origin_2d, _ = self._project_point((0.0, 0.0, 0.0), model_center, 250.0, 720.0)
         painter.setPen(QPen(QColor("#466279"), 1, Qt.PenStyle.DashLine))
         painter.drawLine(origin_2d, world_anchor)
 
@@ -205,7 +210,7 @@ class AttitudeWidget(QWidget):
             painter,
             origin_2d,
             roll_end,
-            f"Roll {self.roll:+.1f}°",
+            f"Yaw {self.yaw:+.1f}°",
             QColor("#6db4ea"),
         )
         self._draw_labeled_arrow(
@@ -219,9 +224,14 @@ class AttitudeWidget(QWidget):
             painter,
             origin_2d,
             yaw_end,
-            f"Yaw {self.yaw:+.1f}°",
+            f"Roll {self.roll:+.1f}°",
             QColor("#58a8e0"),
         )
+
+        # Center point indicator
+        painter.setPen(QPen(QColor("#4a9ff5"), 2))
+        painter.setBrush(QColor("#64b5f6"))
+        painter.drawEllipse(origin_2d, 2, 2)
 
         self._draw_tag(
             painter,

@@ -219,10 +219,11 @@ class SerialWorker(QThread):
             temperature = 15.0 - (0.0065 * altitude) + random.uniform(-0.4, 0.4)
             battery = max(8.6, 12.1 - (packet_no * 0.0012))
 
-            attitude_scale = 0.4 if phase in {"station", "landed"} else 1.0
-            pitch = attitude_scale * (2 * math.sin(t / 4.2))
-            roll = attitude_scale * (30.0 * math.sin(t / 3.6))
-            yaw = (t * 8.0) % 360.0
+            # Keep the satellite upright by default; yaw sweeps 0-360 at 1 deg/sec.
+            pitch = 0.0
+            roll = 0.0
+            yaw = (t * 1.0) % 360.0
+            
 
             payload_active = separation_done and phase in {"payload", "station", "final", "landed"}
             descent_ok = True if phase == "station" else 8.0 <= descent_speed <= 10.0

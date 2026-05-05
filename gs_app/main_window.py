@@ -292,7 +292,7 @@ class MainWindow(QMainWindow):
         attitude_group = QGroupBox("Yönelim")
         attitude_layout = QVBoxLayout(attitude_group)
         self.attitude_widget = AttitudeWidget()
-        self.attitude_widget.setMinimumHeight(220)
+        self.attitude_widget.setMinimumHeight(250)
         attitude_layout.addWidget(self.attitude_widget)
 
         aras_group = QGroupBox("ARAS")
